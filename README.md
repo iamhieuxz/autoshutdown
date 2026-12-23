@@ -19,10 +19,11 @@
 | | Tính năng | Mô tả |
 |---|---|---|
 | 🕐 | **Hẹn giờ tắt máy** | Chọn giờ tắt, tự động đếm ngược. Dòng xem trước cho biết ngay **hôm nay hay ngày mai** và còn bao lâu. Tự xử lý qua nửa đêm (đặt 02:30 lúc 22:20 → tắt lúc 02:30 hôm sau). |
+| 🛡️ | **Tắt là tắt hẳn** | Tự kiểm tra và sửa hai thiết lập khiến Windows **khởi động lại thay vì tắt**: `PowerdownAfterShutdown = 0` và card mạng được phép tự bật máy từ lúc đã tắt. Sửa một lần, dùng mãi. |
 | 🔌 | **Đóng cổng mạng** | Đóng toàn bộ cổng đang mở trước khi tắt máy. Danh sách chia nhóm **ứng dụng** / **hệ thống được bảo vệ** cho dễ đọc, và có hộp xác nhận trước khi đóng. |
 | ⏰ | **Hẹn giờ bật máy** | Task Scheduler với `WakeToRun` — máy tự bật lại đúng giờ dù đã tắt hoàn toàn. Chip trạng thái kiểm tra đúng cờ `WakeToRun` của task. |
 | 🎨 | **Flip-clock đếm ngược** | Pop-up đồng hồ lật từng chữ số, neo ở góc dưới bên phải, kéo thả được. Có thanh tiến trình chạy hết lịch. |
-| 🔘 | **Tự thu gọn** | Không rê chuột 30s → panel thu vào mép màn hình, chỉ lộ 1/3 vòng tròn. Rê chuột vào là hiện lại. |
+| 🔘 | **Tự thu gọn** | Không rê chuột 30s → panel thu thành vòng tròn đầy đủ ở góc gần nhất, không cắt mép, không đè taskbar. Rê chuột hoặc nhấp vào là hiện lại. |
 | 🎚️ | **Độ trong suốt** | Chỉnh 30%–100% cho pop-up đếm ngược, vị trí được ghi nhớ. |
 | ⌨️ | **Bàn phím & trợ năng** | Ô giờ chỉnh được bằng **↑/↓** và **←/→** (không cần chuột), mọi nút đều có focus ring, checkbox có dấu ✓ thật (không chỉ đổi màu), icon vẽ vector nên luôn sắc nét. |
 | 🖥️ | **Chạy ẩn** | Nằm gọn trong system tray, không chiếm taskbar. Mở lần thứ hai sẽ không tạo thêm bản chạy. |
@@ -64,15 +65,24 @@
 
 </div>
 
-### Cách 1: Tải file `.exe` (khuyến nghị)
+### Cách 1: Chạy bộ cài (khuyến nghị)
 
-1. Tải `AutoShutdown.exe` từ mục [Releases](https://github.com/iamhieuxz/autoshutdown/releases).
-2. Copy ra Desktop và chạy.
+1. Tải `AutoShutdownSetup.exe` từ mục [Releases](https://github.com/iamhieuxz/autoshutdown/releases).
+2. Chạy bộ cài và chọn **Cài đặt**. Bộ cài sẽ:
+   - Cài app vào `%LOCALAPPDATA%\AutoShutdown`
+   - Tạo lối tắt **Auto Shutdown** ra Desktop và Start Menu
+   - Đăng ký mục gỡ cài đặt trong Windows Settings (kèm `Uninstall.cmd`)
+3. Mở app từ lối tắt vừa tạo.
 
 > **Lưu ý:** Windows có thể hiện cảnh báo SmartScreen vì file không được ký số.
 > Chọn **Thông tin thêm → Chạy dù sao**.
 
-### Cách 2: Chạy từ mã nguồn
+### Cách 2: Tải bản portable `.exe`
+
+1. Tải `AutoShutdown.exe` từ mục [Releases](https://github.com/iamhieuxz/autoshutdown/releases).
+2. Copy ra Desktop và chạy, không cần cài đặt.
+
+### Cách 3: Chạy từ mã nguồn
 
 ```bash
 # Clone repository
@@ -86,10 +96,11 @@ pip install -r requirements.txt
 python AutoShutdown.py
 ```
 
-### Cách 3: Tự build
+### Cách 4: Tự build
 
 ```bash
-build.bat
+build.bat          # chỉ build AutoShutdown.exe
+build_installer.bat  # build app + bộ cài AutoShutdownSetup.exe
 ```
 
 File `.exe` sẽ nằm trong thư mục `dist/`.
@@ -129,11 +140,10 @@ Sau khi đặt lịch, một pop-up flip-clock xuất hiện ở **góc dưới 
 
 #### Tự thu gọn khi không dùng
 
-Nếu bạn không rê chuột vào pop-up trong **30 giây**, panel tự thu nhỏ thành một **vòng tròn nhỏ** chui vào mép màn hình (trái hoặc phải, tùy vị trí hiện tại):
+Nếu bạn không rê chuột vào pop-up trong **30 giây**, panel tự thu nhỏ thành một **vòng tròn gọn gàng** nằm ở góc màn hình gần nhất (trái hoặc phải, trên hoặc dưới, tùy vị trí hiện tại, không bị thanh tác vụ che):
 
-- Chỉ **1/3 vòng tròn** hiện ra, phần còn lại nằm khuất ngoài màn hình.
-- Vòng cung màu cyan hiển thị tiến trình, giữa vòng tròn là thời gian còn lại dạng rút gọn (`1h02`, `05:30`).
-- **Rê chuột vào vòng tròn** → pop-up đầy đủ hiện lại ngay lập tức.
+- Vòng tròn hiển thị đầy đủ, có vòng cung màu cam cho tiến trình và thời gian còn lại dạng rút gọn (`1h02`, `05:30`) ở giữa.
+- **Rê chuột hoặc nhấp vào vòng tròn** → pop-up đầy đủ hiện lại ngay lập tức.
 
 > Nhờ vậy pop-up không vướng vào công việc đang mở mà thông tin đếm ngược vẫn luôn nhìn thấy được.
 
@@ -185,13 +195,22 @@ Việc đóng cổng thực hiện bằng `taskkill /F /T` (kill cả tiến tr�
 autoshutdown/
 ├── AutoShutdown.py        # Điểm vào chính + toàn bộ giao diện Qt
 ├── port_cleaner.py        # Quét & đóng cổng mạng, logic bảo vệ tiến trình
+├── power_guard.py         # Sửa thiết lập khiến máy restart thay vì tắt
 ├── wake_scheduler.py      # Đăng ký Task Scheduler để hẹn giờ bật máy
+├── version.py             # Nguồn phiên bản duy nhất (app + bộ cài)
+├── installer/
+│   ├── AutoShutdownSetup.py # Bộ cài: sao chép app, tạo lối tắt, gỡ cài đặt
+│   └── icon64.png         # Logo cho cửa sổ bộ cài
 ├── test_port_cleaner.py   # Self-check cho phần quét cổng & bảo vệ tiến trình
 ├── test_auto_shutdown.py  # Self-check cho phần tính giờ tắt máy & ghi cấu hình
+├── test_power_guard.py    # Self-check cho phần sửa thiết lập nguồn
 ├── test_wake_scheduler.py # Self-check cho phần hẹn giờ bật máy
 ├── test_app_startup.py    # Self-check dựng toàn bộ app (tray, menu, popup)
-├── make_icon.py           # Sinh file icon.ico đa độ phân giải
-├── build.bat              # Script build .exe
+├── test_icon.py           # Self-check icon: bo góc, glyph hiện rõ ở 16px
+├── test_tray_icon.py      # Self-check tray icon dùng chung một thiết kế
+├── make_icon.py           # Sinh file icon.ico đa độ phân giải + logo bộ cài
+├── build.bat              # Script build AutoShutdown.exe
+├── build_installer.bat    # Script build app + AutoShutdownSetup.exe
 ├── run.bat                # Script chạy nhanh
 ├── requirements.txt
 └── icon.ico
@@ -199,11 +218,25 @@ autoshutdown/
 
 Chạy self-check (không cần cài pytest): `python test_app_startup.py` — hoặc `pytest` nếu đã có.
 
+### Tắt là tắt hẳn
+
+Windows có hai thiết lập khiến lệnh `shutdown /s` kết thúc bằng **một lần khởi động lại**
+thay vì tắt máy. App tự kiểm tra và sửa cả hai:
+
+| Thiết lập | Giá trị sai | Vì sao gây restart |
+|---|---|---|
+| `HKLM\...\Winlogon\PowerdownAfterShutdown` | `0` | Windows chạy xong chuỗi shutdown nhưng **không ngắt nguồn**, máy tự khởi động lại |
+| `S5WakeOnLan`, `*WakeOnMagicPacket`, `*WakeOnPattern` | `1` | Card mạng được phép **bật máy từ lúc đã tắt hẳn** chỉ bằng một gói tin |
+
+Việc sửa cần quyền quản trị nên app hỏi **một lần** khi khởi động. Từ chối cũng được —
+sửa lại sau bằng chuột phải vào icon → **Sửa cấu hình tắt máy (admin)**.
+
 ### Design tokens
 
 Toàn bộ giao diện dùng hệ thống token tập trung trong class `Token`:
 lưới cách **4px**, bo góc thống nhất (8/12/16/22px), và bảng màu ngữ nghĩa
-(`surface`, `border`, `text_primary`, `accent`, `danger`...). Sửa một chỗ là toàn bộ giao diện cập nhật.
+nền tối ấm + cam nhẹ (`surface`, `border`, `text_primary`, `accent`, `danger`...).
+Sửa một chỗ là toàn bộ giao diện cập nhật.
 
 ---
 
@@ -212,7 +245,8 @@ lưới cách **4px**, bo góc thống nhất (8/12/16/22px), và bảng màu ng
 - **Python 3.8+**
 - **PyQt5** — framework GUI, vẽ flip-clock bằng `QPainter`
 - **psutil** — lấy đường dẫn executable của tiến trình
-- **PyInstaller** — đóng gói thành `.exe` chạy độc lập
+- **PyInstaller** — đóng gói thành `.exe` chạy độc lập (app + bộ cài)
+- **tkinter** — giao diện bộ cài (có sẵn trong Python, không thêm thư viện)
 - **Pillow** — sinh icon đa độ phân giải
 
 ---

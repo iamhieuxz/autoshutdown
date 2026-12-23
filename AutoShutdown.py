@@ -21,6 +21,7 @@ from PyQt5.QtCore import (
     pyqtSignal,
 )
 from PyQt5.QtGui import (
+    QBrush,
     QColor,
     QFont,
     QIcon,
@@ -53,7 +54,9 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtWidgets import QAction
 
 import port_cleaner
+import power_guard
 import wake_scheduler
+from version import APP_VERSION
 
 SETTINGS_FILE = os.path.join(
     os.path.expanduser("~"), ".autoshutdown_settings.json"
@@ -67,6 +70,20 @@ LOG_FILE = os.path.join(LOG_DIR, "autoshutdown.log")
 # A windowed build has no console, so every console child would flash a cmd
 # window without this flag.
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def available_screen_geometry(point=None):
+    """Usable screen area (excludes the Windows taskbar) on the screen at `point`."""
+    app = QApplication.instance()
+    screen = None
+    if app is not None:
+        if point is not None:
+            screen = app.screenAt(point)
+        if screen is None:
+            screen = app.primaryScreen()
+    if screen is not None:
+        return screen.availableGeometry()
+    return QApplication.desktop().screenGeometry()
 
 
 def _run_quiet(command):
@@ -194,6 +211,73 @@ def confirm_port_cleanup(entries, parent=None):
     return answer == QMessageBox.Yes
 
 
+def repair_power_settings():
+    """Make a shutdown really cut the power instead of restarting the machine.
+
+    Windows ships PowerdownAfterShutdown=0 on some installs, which leaves the
+    PC powered on after shutdown; a network card that is allowed to wake from
+    S5 can then say "powered on" and the whole thing reads as a restart.
+    Returns (changed, failed) so the caller can report what happened.
+    """
+    changed, failed = power_guard.apply()
+    for item in changed:
+        logging.info("Power setting repaired: %s", item)
+    for item in failed:
+        logging.warning("Power setting NOT repaired: %s", item)
+    return changed, failed
+
+
+def elevate_for_power_fix():
+    """Relaunch this app elevated so the machine-wide power settings can change.
+
+    The tray app deliberately runs without an admin prompt, so the one repair
+    that needs HKLM write access is offered as an explicit action.
+    """
+    if getattr(sys, "frozen", False):
+        target, parameters = sys.executable, "--fix-power"
+    else:
+        target = sys.executable
+        parameters = f'"{os.path.abspath(sys.argv[0])}" --fix-power'
+    try:
+        import ctypes
+
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", target, parameters, None, 1
+        )
+        return result > 32  # ShellExecuteW reports >32 on success
+    except (OSError, AttributeError):
+        return False
+
+
+def run_power_fix_command():
+    """The elevated `--fix-power` entry point. Returns the process exit code."""
+    app = QApplication.instance() or QApplication(sys.argv)
+    changed, failed = repair_power_settings()
+    if failed:
+        QMessageBox.warning(
+            None,
+            "Không sửa được cấu hình",
+            "Không thể sửa các thiết lập sau:\n\n"
+            + "\n".join(failed)
+            + "\n\nHãy chạy lại bằng quyền quản trị.",
+        )
+        return 1
+    if not changed:
+        QMessageBox.information(
+            None,
+            "Cấu hình đã đúng",
+            "Máy đã được đặt để tắt hẳn. Không cần sửa gì thêm.",
+        )
+        return 0
+    QMessageBox.information(
+        None,
+        "Đã sửa cấu hình tắt máy",
+        "Máy giờ sẽ tắt hẳn thay vì khởi động lại:\n\n"
+        + "\n".join(f"• {item}" for item in changed),
+    )
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Design tokens: 4px spacing grid, consistent radii, semantic color palette
 # ---------------------------------------------------------------------------
@@ -210,31 +294,78 @@ class Token:
     radius_lg = 16
     radius_xl = 22
 
-    surface = "#111827"
-    surface_top = "#141F31"
-    surface_input = "#0B1220"
-    surface_hover = "#1B2638"
-    border = "#263247"
-    border_strong = "#3A5470"
-    border_accent = "#2E6C8E"
+    surface = "#1A1714"
+    surface_top = "#211C17"
+    surface_input = "#120F0C"
+    surface_card = "#1A1511"
+    surface_note = "#181410"
+    surface_deep = "#0F0D0B"
+    surface_hover = "#28221C"
+    row_hover = "#251E17"
+    menu_text = "#F1E9DE"
+    border = "#3A3229"
+    # 3.53:1 on surface_input, 3.30:1 on surface: passes the 3:1 rule.
+    border_strong = "#7A6750"
+    # 4.02:1 on surface.
+    border_accent = "#A66A34"
 
-    text_primary = "#F8FAFC"
-    text_secondary = "#A3B2C7"
-    text_muted = "#8B9DBA"
-    text_on_accent = "#062033"
+    text_primary = "#FFF8F0"
+    text_secondary = "#D2C3B0"
+    text_muted = "#B3A18C"
+    # 8.10 on accent, 5.88 on accent_pressed: passes 4.5:1 in every state.
+    text_on_accent = "#2B1606"
 
-    accent = "#22A9D8"
-    accent_hover = "#39BDE8"
-    accent_pressed = "#1B8CB3"
-    accent_soft = "#173247"
-    accent_soft_border = "#245677"
-    accent_text = "#61D4FF"
+    accent = "#F0A05A"
+    accent_hover = "#FFB877"
+    accent_pressed = "#D4843F"
+    accent_soft = "#3A2A1C"
+    accent_soft_border = "#6E4A28"
+    accent_text = "#FFC48F"
+    primary_hover_top = "#FFD0A3"
 
     danger = "#E5484D"
     danger_soft = "#3B1A1E"
+    danger_border = "#6B2A2E"
+    danger_hover_bg = "#4E2226"
+    danger_text = "#FF9A9C"
+    danger_text_hover = "#FFD2D3"
+    danger_button = "#B4432F"
+    # 6.28:1 with white text (hover used to be 4.25:1).
+    danger_button_hover = "#A93B28"
+    danger_button_pressed = "#8F3322"
+    danger_button_border = "#E0715C"
+    on_danger = "#FFFFFF"
 
-    focus = "#7FE0FF"
+    secondary_border = "#5A4B39"
+    secondary_hover_bg = "#3A2E22"
+    secondary_hover_border = "#8A6E4C"
+    secondary_pressed_bg = "#2E2519"
+    secondary_text = "#E4D6C4"
+    disabled_bg = "#2E2820"
+    disabled_strong_bg = "#332C24"
+
     success = "#3DD68C"
+    success_soft = "#12291D"
+    success_border = "#1F6B4A"
+    warning = "#F5C86B"
+    warning_soft = "#2B2110"
+    warning_border = "#6B5320"
+
+    progress_track = "#332A20"
+    scroll_handle = "#7A6448"
+    scroll_handle_hover = "#A07E54"
+    arrow_mark = "#E8C9A6"
+
+    # Flip-clock card gradient stops (warm dark).
+    flip_top_a = "#2E251D"
+    flip_top_b = "#251E17"
+    flip_bottom_a = "#1B1510"
+    flip_bottom_b = "#120E0B"
+    tray_bg_top = "#2A2119"
+
+    focus = "#FFE0B8"
+    # Focus ring on accent-filled controls: 8.10:1 on accent.
+    focus_on_accent = "#2B1606"
 
 
 _STYLESHEET_CACHE = None
@@ -291,6 +422,21 @@ def icon_pixmap(name, size=22, color=None):
     elif name == "ban":
         painter.drawEllipse(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68))
         painter.drawLine(QPointF(s * 0.28, s * 0.72), QPointF(s * 0.72, s * 0.28))
+    elif name == "shield":
+        # A shield with a check: "repair the settings", not "danger".
+        painter.drawPolygon(QPolygonF([
+            QPointF(s * 0.5, s * 0.16),
+            QPointF(s * 0.78, s * 0.28),
+            QPointF(s * 0.78, s * 0.54),
+            QPointF(s * 0.5, s * 0.84),
+            QPointF(s * 0.22, s * 0.54),
+            QPointF(s * 0.22, s * 0.28),
+        ]))
+        painter.drawPolyline(QPolygonF([
+            QPointF(s * 0.36, s * 0.49),
+            QPointF(s * 0.47, s * 0.60),
+            QPointF(s * 0.66, s * 0.38),
+        ]))
 
     painter.end()
     pixmap.setDevicePixelRatio(scale)
@@ -382,6 +528,9 @@ def build_stylesheet():
             background: {Token.border};
             color: {Token.text_primary};
         }}
+        #closeButton:hover:pressed {{
+            background: {Token.surface_input};
+        }}
         #closeButton:focus {{
             color: {Token.text_primary};
             border: 1px solid {Token.focus};
@@ -394,11 +543,16 @@ def build_stylesheet():
         #timeContainer {{
             background: qlineargradient(
                 x1: 0, y1: 0, x2: 0, y2: 1,
-                stop: 0 #0D1626,
+                stop: 0 {Token.surface_card},
                 stop: 1 {Token.surface_input}
             );
             border: 1px solid {Token.border_strong};
             border-radius: {Token.radius_lg}px;
+        }}
+        #optionCard {{
+            background: {Token.surface_input};
+            border: 1px solid {Token.border};
+            border-radius: {Token.radius_md}px;
         }}
         #timeCaption {{
             color: {Token.accent_text};
@@ -416,8 +570,9 @@ def build_stylesheet():
             padding: 0;
         }}
         #noteCard {{
-            background: #0D1729;
+            background: {Token.surface_note};
             border: 1px solid {Token.border};
+            border-left: 3px solid {Token.accent_soft_border};
             border-radius: {Token.radius_md}px;
         }}
         #noteCard QLabel {{
@@ -434,14 +589,14 @@ def build_stylesheet():
             padding: {Token.space_1}px {Token.space_3}px;
         }}
         #statusChip[state="on"] {{
-            background: #10281F;
-            border-color: #1F6B4A;
+            background: {Token.success_soft};
+            border-color: {Token.success_border};
             color: {Token.success};
         }}
         #statusChip[state="warn"] {{
-            background: #2B2110;
-            border-color: #6B5320;
-            color: #F5C86B;
+            background: {Token.warning_soft};
+            border-color: {Token.warning_border};
+            color: {Token.warning};
         }}
         #schedulePreview {{
             color: {Token.accent_text};
@@ -455,19 +610,24 @@ def build_stylesheet():
         }}
         #secondaryButton {{
             background: {Token.surface_hover};
-            border: 1px solid #34445C;
-            color: #CBD5E1;
+            border: 1px solid {Token.secondary_border};
+            color: {Token.secondary_text};
         }}
         #secondaryButton:hover {{
-            background: #26364D;
-            border-color: #49617D;
+            background: {Token.secondary_hover_bg};
+            border-color: {Token.secondary_hover_border};
             color: {Token.text_primary};
         }}
         #secondaryButton:pressed {{
-            background: #1F2C3E;
+            background: {Token.secondary_pressed_bg};
         }}
         #secondaryButton:focus {{
-            border: 1px solid {Token.focus};
+            border: 2px solid {Token.focus};
+        }}
+        #secondaryButton:disabled {{
+            background: {Token.disabled_bg};
+            border-color: {Token.border};
+            color: {Token.text_muted};
         }}
         #primaryButton {{
             background: qlineargradient(
@@ -481,7 +641,7 @@ def build_stylesheet():
         #primaryButton:hover {{
             background: qlineargradient(
                 x1: 0, y1: 0, x2: 0, y2: 1,
-                stop: 0 #5AD2F5,
+                stop: 0 {Token.primary_hover_top},
                 stop: 1 {Token.accent_hover}
             );
         }}
@@ -490,10 +650,10 @@ def build_stylesheet():
             border-color: {Token.accent_pressed};
         }}
         #primaryButton:focus {{
-            border: 1px solid {Token.focus};
+            border: 2px solid {Token.focus_on_accent};
         }}
         #primaryButton:disabled {{
-            background: #22303F;
+            background: {Token.disabled_bg};
             border-color: {Token.border};
             color: {Token.text_muted};
         }}
@@ -502,18 +662,10 @@ def build_stylesheet():
             background: qlineargradient(
                 x1: 0, y1: 0, x2: 0, y2: 1,
                 stop: 0 {Token.surface_top},
-                stop: 1 #0C1421
+                stop: 1 {Token.surface_deep}
             );
             border: 1px solid {Token.border_accent};
             border-radius: {Token.radius_lg}px;
-        }}
-        #countdownIcon {{
-            background: {Token.accent_soft};
-            border: 1px solid {Token.accent_soft_border};
-            border-radius: {Token.radius_sm}px;
-            color: {Token.accent_text};
-            font-size: 18px;
-            font-weight: 600;
         }}
         #countdownCaption {{
             color: {Token.text_secondary};
@@ -521,27 +673,28 @@ def build_stylesheet():
             font-weight: 700;
             letter-spacing: 1px;
         }}
-        #countdownValue {{
-            color: {Token.text_primary};
-            font-size: 30px;
-            font-weight: 700;
-        }}
         #countdownTarget {{
             color: {Token.text_muted};
             font-size: 11px;
         }}
         #countdownCancel {{
             background: {Token.danger_soft};
-            border: 1px solid #6B2A2E;
+            border: 1px solid {Token.danger_border};
             border-radius: {Token.radius_sm}px;
-            color: #FF9A9C;
+            color: {Token.danger_text};
             font-size: 11px;
             font-weight: 600;
             padding: {Token.space_1}px {Token.space_3}px;
         }}
         #countdownCancel:hover {{
-            background: #4E2226;
-            color: #FFD2D3;
+            background: {Token.danger_hover_bg};
+            color: {Token.danger_text_hover};
+        }}
+        #countdownCancel:pressed {{
+            background: {Token.danger_border};
+        }}
+        #countdownCancel:focus {{
+            border: 2px solid {Token.focus};
         }}
         #flipSeparator {{
             color: {Token.text_muted};
@@ -550,7 +703,7 @@ def build_stylesheet():
             padding: 0 1px;
         }}
         #countdownProgress {{
-            background: #1E2C42;
+            background: {Token.progress_track};
             border: none;
             border-radius: 2px;
         }}
@@ -573,6 +726,12 @@ def build_stylesheet():
             background: {Token.accent_soft};
             border-color: {Token.accent_soft_border};
             color: {Token.accent_text};
+        }}
+        #iconButton:pressed {{
+            background: {Token.accent_soft_border};
+        }}
+        #iconButton:focus {{
+            border: 1px solid {Token.focus};
         }}
         #opacityLabel {{
             color: {Token.text_secondary};
@@ -641,6 +800,9 @@ def build_stylesheet():
         QPushButton#segButton:focus {{
             border: 1px solid {Token.focus};
         }}
+        QPushButton#segButton:checked:focus {{
+            border: 2px solid {Token.focus_on_accent};
+        }}
         #portSummary {{
             color: {Token.text_secondary};
             font-size: 11px;
@@ -665,7 +827,7 @@ def build_stylesheet():
             color: {Token.text_primary};
         }}
         #portList::item:hover {{
-            background: #16223A;
+            background: {Token.row_hover};
         }}
         #reloadButton {{
             background: {Token.surface_input};
@@ -678,30 +840,34 @@ def build_stylesheet():
         }}
         #reloadButton:hover {{
             background: {Token.accent_soft};
+            border-color: {Token.accent_soft_border};
             color: {Token.text_primary};
+        }}
+        #reloadButton:pressed {{
+            background: {Token.secondary_pressed_bg};
         }}
         #reloadButton:focus {{
             border-color: {Token.focus};
         }}
         #cleanPortsButton {{
-            background: #B4432F;
-            border: 1px solid #E0715C;
+            background: {Token.danger_button};
+            border: 1px solid {Token.danger_button_border};
             border-radius: {Token.radius_md}px;
-            color: #FFFFFF;
+            color: {Token.on_danger};
             font-size: 13px;
             font-weight: 600;
         }}
         #cleanPortsButton:hover {{
-            background: #CC5540;
+            background: {Token.danger_button_hover};
         }}
         #cleanPortsButton:pressed {{
-            background: #9A3826;
+            background: {Token.danger_button_pressed};
         }}
         #cleanPortsButton:focus {{
-            border-color: {Token.focus};
+            border: 2px solid {Token.focus};
         }}
         #cleanPortsButton:disabled {{
-            background: #2A3341;
+            background: {Token.disabled_strong_bg};
             border-color: {Token.border};
             color: {Token.text_muted};
         }}
@@ -732,6 +898,56 @@ def build_stylesheet():
             border-color: {Token.accent_hover};
             image: url("{check_icon_path()}");
         }}
+        QCheckBox#optionCheck:checked {{
+            color: {Token.text_primary};
+        }}
+
+        QScrollBar:vertical {{
+            background: transparent;
+            width: 8px;
+            margin: 2px 1px 2px 0;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {Token.scroll_handle};
+            border-radius: 3px;
+            min-height: 24px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background: {Token.scroll_handle_hover};
+        }}
+        QScrollBar:horizontal {{
+            background: transparent;
+            height: 8px;
+            margin: 0 2px 1px 2px;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {Token.scroll_handle};
+            border-radius: 3px;
+            min-width: 24px;
+        }}
+        QScrollBar::handle:horizontal:hover {{
+            background: {Token.scroll_handle_hover};
+        }}
+        QScrollBar::add-line, QScrollBar::sub-line {{
+            width: 0;
+            height: 0;
+            background: none;
+            border: none;
+        }}
+        QScrollBar::add-page, QScrollBar::sub-page {{
+            background: transparent;
+        }}
+        QScrollBar::corner {{
+            background: transparent;
+        }}
+        QToolTip {{
+            background: {Token.surface_top};
+            color: {Token.text_primary};
+            border: 1px solid {Token.border_accent};
+            border-radius: {Token.radius_sm}px;
+            padding: {Token.space_1}px {Token.space_2}px;
+            font-size: 11px;
+        }}
     """
     return _STYLESHEET_CACHE
 
@@ -759,7 +975,9 @@ class ModernPopup(QWidget):
         super().__init__()
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(500, 470)
+        self.setWindowIcon(QIcon(tray_pixmap(64)))
+        # 480×480 content plus margin for the drop shadow so it is not clipped.
+        self.setFixedSize(512, 520)
         self._drag_position = None
         self._persist_timer = QTimer(self)
         self._persist_timer.setSingleShot(True)
@@ -781,8 +999,8 @@ class ModernPopup(QWidget):
         super().showEvent(event)
 
     def move_to_default_position(self):
-        """Default anchor: bottom-right corner of the screen."""
-        screen = QApplication.desktop().screenGeometry()
+        """Default anchor: bottom-right corner of the usable screen area."""
+        screen = available_screen_geometry()
         self.move(
             screen.right() - self.width() - Token.space_4,
             screen.bottom() - self.height() - Token.space_4,
@@ -791,7 +1009,7 @@ class ModernPopup(QWidget):
     def _restore_position(self, position):
         if not position or len(position) != 2:
             return
-        screen = QApplication.desktop().screenGeometry()
+        screen = available_screen_geometry()
         x = int(position[0])
         y = int(position[1])
         if screen.contains(x + 40, y + 40):
@@ -809,7 +1027,7 @@ class ModernPopup(QWidget):
     def setup_ui(self):
         container = QFrame(self)
         container.setObjectName("container")
-        container.setGeometry(10, 10, 480, 450)
+        container.setGeometry(16, 16, 480, 480)
 
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(32)
@@ -850,6 +1068,7 @@ class ModernPopup(QWidget):
         close_button.setIconSize(QSize(16, 16))
         close_button.setFixedSize(28, 28)
         close_button.setToolTip("Đóng cửa sổ")
+        close_button.setAccessibleName("Đóng cửa sổ")
         close_button.setCursor(Qt.PointingHandCursor)
         close_button.clicked.connect(self.dismiss)
         header.addWidget(close_button, 0, Qt.AlignTop)
@@ -934,6 +1153,7 @@ class ModernPopup(QWidget):
         wake_layout.addWidget(wake_caption)
 
         self.wake_time_edit = TimeSpinner(*clock_in(60))
+        self.wake_time_edit.setAccessibleName("Giờ bật máy")
         wake_layout.addWidget(self.wake_time_edit)
         layout.addWidget(wake_container)
         layout.addSpacing(Token.space_2)
@@ -1076,6 +1296,7 @@ class ModernPopup(QWidget):
         time_layout.addWidget(time_caption)
 
         self.time_edit = TimeSpinner(*clock_in(30))
+        self.time_edit.setAccessibleName("Thời gian tắt máy")
         self.time_edit.changed.connect(self._refresh_schedule_preview)
         time_layout.addWidget(self.time_edit)
         layout.addWidget(time_container)
@@ -1090,14 +1311,22 @@ class ModernPopup(QWidget):
         layout.addSpacing(Token.space_3)
 
         # --- Option: close open ports before shutting down ---
+        option_card = QFrame()
+        option_card.setObjectName("optionCard")
+        option_layout = QVBoxLayout(option_card)
+        option_layout.setContentsMargins(
+            Token.space_3, Token.space_2, Token.space_3, Token.space_2
+        )
+        option_layout.setSpacing(0)
         self.close_ports_checkbox = QCheckBox(
             "Đóng tất cả cổng ứng dụng đang mở trước khi tắt máy"
         )
         self.close_ports_checkbox.setObjectName("optionCheck")
         self.close_ports_checkbox.setCursor(Qt.PointingHandCursor)
-        layout.addWidget(self.close_ports_checkbox)
+        option_layout.addWidget(self.close_ports_checkbox)
+        layout.addWidget(option_card)
 
-        layout.addSpacing(Token.space_6)
+        layout.addSpacing(Token.space_4)
         layout.addStretch(1)
 
         # --- Actions: equal width, equal height ---
@@ -1156,6 +1385,7 @@ class ModernPopup(QWidget):
 
         self.port_list = QListWidget()
         self.port_list.setObjectName("portList")
+        self.port_list.setAccessibleName("Danh sách cổng đang mở")
         self.port_list.setSelectionMode(QListWidget.NoSelection)
         layout.addWidget(self.port_list, 1)
 
@@ -1307,6 +1537,10 @@ class ModernPopup(QWidget):
         # If the app dies unexpectedly, Windows still shuts the machine down.
         buffer_seconds = 25 if clean_ports_on_shutdown else 0
 
+        # Repair the power settings first: scheduling a shutdown that only
+        # restarts the machine is the bug this release fixes.
+        repair_power_settings()
+
         result = _run_quiet(
             ["shutdown", "/s", "/t", str(seconds + buffer_seconds)]
         )
@@ -1356,6 +1590,44 @@ class ModernPopup(QWidget):
         self.close()
 
 
+def tray_pixmap(size=64):
+    """The app mark: warm dark rounded square with a soft orange power glyph.
+
+    Kept as a module function so the tray icon, the self-check and icon.ico
+    cannot drift into three slightly different power symbols.
+    """
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+
+    gradient = QLinearGradient(0, 0, 0, size)
+    gradient.setColorAt(0.0, QColor(Token.tray_bg_top))
+    gradient.setColorAt(1.0, QColor(Token.surface_input))
+    painter.setBrush(gradient)
+    painter.setPen(QPen(QColor(Token.border_accent), max(1.0, size * 0.03)))
+    painter.drawRoundedRect(
+        QRectF(size * 0.023, size * 0.023, size * 0.954, size * 0.954),
+        size * 0.235,
+        size * 0.235,
+    )
+
+    # Power glyph: 280-degree arc. The 80-degree gap is what makes the symbol
+    # readable at 16px; a 60-degree gap is swallowed by the round pen caps.
+    # Qt measures counter-clockwise from 3 o'clock.
+    pen = QPen(QColor(Token.accent_text), max(2.0, size * 0.094))
+    pen.setCapStyle(Qt.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    box = QRectF(size * 0.234, size * 0.234, size * 0.532, size * 0.532)
+    painter.drawArc(box, 130 * 16, 280 * 16)
+    painter.drawLine(
+        QPointF(size / 2, size * 0.14), QPointF(size / 2, size * 0.47)
+    )
+    painter.end()
+    return pixmap
+
+
 class ArrowButton(QToolButton):
     """A small square button that paints a crisp chevron arrow."""
 
@@ -1397,7 +1669,10 @@ class ArrowButton(QToolButton):
             ]
 
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#FFFFFF" if self.underMouse() else "#9CC3DC"))
+        # Dark mark on the soft orange hover fill; white was only 2.72:1.
+        painter.setBrush(
+            QColor(Token.text_on_accent if self.underMouse() else Token.arrow_mark)
+        )
         painter.drawPolygon(QPolygonF(points))
 
 
@@ -1574,10 +1849,10 @@ class FlipDigit(QWidget):
         hinge = height / 2.0
 
         gradient = QLinearGradient(0, 0, 0, height)
-        gradient.setColorAt(0.0, QColor("#1E293B"))
-        gradient.setColorAt(0.49, QColor("#182234"))
-        gradient.setColorAt(0.51, QColor("#111A29"))
-        gradient.setColorAt(1.0, QColor("#0A1120"))
+        gradient.setColorAt(0.0, QColor(Token.flip_top_a))
+        gradient.setColorAt(0.49, QColor(Token.flip_top_b))
+        gradient.setColorAt(0.51, QColor(Token.flip_bottom_a))
+        gradient.setColorAt(1.0, QColor(Token.flip_bottom_b))
         painter.setPen(Qt.NoPen)
         painter.setBrush(gradient)
         painter.drawRoundedRect(QRectF(0, 0, width, height), 9, 9)
@@ -1624,11 +1899,12 @@ class FlipDigit(QWidget):
 class FlipClock(QWidget):
     """Six digit flip clock: HH MM SS."""
 
-    def __init__(self, digit_width=38, digit_height=54, parent=None):
+    def __init__(self, digit_width=36, digit_height=54, parent=None):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        # 6×36 + 8×3 + 2×9 = 258px: fits inside the 272px panel content width.
+        layout.setSpacing(3)
 
         self.digits = []
         for index in range(6):
@@ -1676,6 +1952,7 @@ class OpacityPopup(QWidget):
         self.slider.setRange(30, 100)
         self.slider.setValue(initial)
         self.slider.setObjectName("opacitySlider")
+        self.slider.setAccessibleName("Độ trong suốt")
         self.slider.setFixedWidth(56)
         self.slider.valueChanged.connect(self._on_value_changed)
         layout.addWidget(self.slider)
@@ -1703,18 +1980,36 @@ class PeekIndicator(QWidget):
     """
 
     DIAMETER = 84
-    VISIBLE_RATIO = 3  # only 1/3 of the circle is shown
+    CORNER_MARGIN = 12
 
     def __init__(self, on_expand=None, parent=None):
         super().__init__(
             parent, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
+        # Never steal keyboard focus from the app the user is typing in.
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setWindowIcon(QIcon(tray_pixmap(64)))
         self.setFixedSize(self.DIAMETER, self.DIAMETER)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setToolTip("Nhấn hoặc Enter để mở bảng đếm ngược")
+        self.setAccessibleName("Bảng đếm ngược đã thu gọn")
         self.on_expand = on_expand
         self.progress = 0.0
         self.remaining_text = ""
+        self._side = None
+        self._vertical_side = "bottom"
+        # Brief grace period after collapsing: the ring can appear right under a
+        # stationary cursor, and hover must not snap the panel straight back.
+        self._hover_ready = True
+
+    def disarm_hover(self, ms=450):
+        self._hover_ready = False
+        QTimer.singleShot(ms, self._arm_hover)
+
+    def _arm_hover(self):
+        self._hover_ready = True
 
     def set_state(self, progress, remaining_text):
         self.progress = max(0.0, min(1.0, progress))
@@ -1729,11 +2024,19 @@ class PeekIndicator(QWidget):
         inset = 5
         box = QRectF(inset, inset, size - inset * 2, size - inset * 2)
 
-        painter.setBrush(QColor(11, 18, 32, 235))
-        painter.setPen(QPen(QColor(Token.border), 1))
+        # Warm disc matching the panel theme; alpha keeps it glassy at the edge.
+        top = QColor(Token.surface_top)
+        top.setAlpha(248)
+        bottom = QColor(Token.surface_input)
+        bottom.setAlpha(248)
+        disc = QLinearGradient(0, inset, 0, size - inset)
+        disc.setColorAt(0.0, top)
+        disc.setColorAt(1.0, bottom)
+        painter.setBrush(QBrush(disc))
+        painter.setPen(QPen(QColor(Token.border_accent), 1))
         painter.drawEllipse(box)
 
-        track = QPen(QColor(Token.border), 7)
+        track = QPen(QColor(Token.progress_track), 7)
         track.setCapStyle(Qt.RoundCap)
         painter.setPen(track)
         painter.setBrush(Qt.NoBrush)
@@ -1747,35 +2050,65 @@ class PeekIndicator(QWidget):
 
         font = QFont("Segoe UI", 0)
         font.setBold(True)
-        font.setPixelSize(17)
+        font.setPixelSize(14)
         painter.setFont(font)
-        painter.setPen(QColor(Token.text_primary))
+        painter.setPen(
+            QColor(Token.accent_text if self.underMouse() else Token.text_primary)
+        )
+        # The whole ring is visible in the corner, so the time sits centred.
         painter.drawText(box, Qt.AlignCenter, self.remaining_text)
 
-    def enterEvent(self, event):
+    def _expand(self, activate=False):
         if self.on_expand:
-            self.on_expand()
+            self.on_expand(activate)
+
+    def enterEvent(self, event):
+        # Hover must not steal keyboard focus from the active app.
+        if self._hover_ready:
+            self._expand(activate=False)
         event.accept()
 
+    def leaveEvent(self, event):
+        # Repaint so the hover text tint is cleared.
+        self.update()
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._expand(activate=True)
+            event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self._expand(activate=True)
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
     def place_at_edge(self, side, anchor):
-        """Tuck the ring against a screen edge so only 1/3 of it stays visible."""
-        screen = QApplication.desktop().screenGeometry()
-        visible = self.DIAMETER / self.VISIBLE_RATIO
-        hidden = self.DIAMETER - visible
-
-        if side == "right":
-            # Only the right third of the circle remains on screen.
-            x = screen.right() - visible + 1
-        else:
-            x = screen.left() - hidden + 1
-
-        # Keep the ring at the same height as the panel so it never jumps.
+        """Dock the full ring in the corner nearest the panel (inside the taskbar)."""
+        self._side = side
+        point = anchor.toPoint() if hasattr(anchor, "toPoint") else anchor
+        screen = available_screen_geometry(point)
         if anchor is not None:
-            y = anchor.y() - self.DIAMETER // 2
+            vertical = (
+                "top"
+                if anchor.y() < (screen.top() + screen.bottom()) / 2
+                else "bottom"
+            )
         else:
-            y = screen.bottom() - self.DIAMETER + 1
+            vertical = "bottom"
+        self._vertical_side = vertical
 
-        y = max(screen.top() - hidden, min(y, screen.bottom() - visible + 1))
+        margin = self.CORNER_MARGIN
+        if side == "right":
+            x = screen.right() - self.DIAMETER - margin + 1
+        else:
+            x = screen.left() + margin
+        if vertical == "bottom":
+            y = screen.bottom() - self.DIAMETER - margin + 1
+        else:
+            y = screen.top() + margin
         self.move(int(x), int(y))
 
 
@@ -1795,7 +2128,11 @@ class CountdownPanel(QWidget):
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(292, 196)
+        # Shown on hover/timer without stealing focus from the user's app.
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setWindowIcon(QIcon(tray_pixmap(64)))
+        # 320px content + margin so the drop shadow is not clipped.
+        self.setFixedSize(332, 216)
         self.deadline = None
         self.shutdown_deadline = None
         self.total_seconds = 0
@@ -1819,7 +2156,7 @@ class CountdownPanel(QWidget):
     def setup_ui(self):
         container = QFrame(self)
         container.setObjectName("countdownPanel")
-        container.setGeometry(8, 8, 276, 180)
+        container.setGeometry(14, 14, 304, 180)
 
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(28)
@@ -1853,12 +2190,14 @@ class CountdownPanel(QWidget):
         self.gear_button.setIconSize(QSize(16, 16))
         self.gear_button.setFixedSize(28, 28)
         self.gear_button.setToolTip("Điều chỉnh độ trong suốt")
+        self.gear_button.setAccessibleName("Điều chỉnh độ trong suốt")
         self.gear_button.setCursor(Qt.PointingHandCursor)
         self.gear_button.clicked.connect(self.toggle_opacity_popup)
         top_row.addWidget(self.gear_button, 0, Qt.AlignTop)
 
         self.cancel_button = QPushButton("Hủy")
         self.cancel_button.setObjectName("countdownCancel")
+        self.cancel_button.setAccessibleName("Hủy lịch tắt máy")
         self.cancel_button.setCursor(Qt.PointingHandCursor)
         self.cancel_button.clicked.connect(self.request_cancel)
         top_row.addWidget(self.cancel_button, 0, Qt.AlignTop)
@@ -1895,8 +2234,8 @@ class CountdownPanel(QWidget):
         return self._peek
 
     def _nearest_side(self):
-        """Pick the screen edge closest to the panel anchor."""
-        screen = QApplication.desktop().screenGeometry()
+        """Pick the horizontal screen edge closest to the panel anchor."""
+        screen = available_screen_geometry(self.geometry().center())
         center_x = self.x() + self.width() // 2
 
         if abs(screen.right() - center_x) <= abs(center_x - screen.left()):
@@ -1914,19 +2253,23 @@ class CountdownPanel(QWidget):
         anchor = QPointF(self.x() + self.width() / 2, self.y() + self.height() / 2)
         self._peek.set_state(self._current_progress(), self._current_short_text())
         self._peek.place_at_edge(self._peek_side, anchor)
+        self._peek.disarm_hover()
+        # Keep the same transparency the user chose for the full panel.
+        self._peek.setWindowOpacity(self.windowOpacity())
+        # Hide first so Windows does not bounce activation onto the ring.
+        self.hide()
+        self._idle_timer.stop()
         self._peek.show()
         self._peek.raise_()
 
-        self.hide()
-        self._idle_timer.stop()
-
-    def expand_from_edge(self):
-        """Restore the full panel when the ring is hovered."""
+    def expand_from_edge(self, activate=False):
+        """Restore the full panel when the ring is hovered or clicked."""
         if self._peek:
             self._peek.hide()
         self.show()
         self.raise_()
-        self.activateWindow()
+        if activate:
+            self.activateWindow()
         self._idle_timer.start()
 
     def _current_progress(self):
@@ -1999,16 +2342,16 @@ class CountdownPanel(QWidget):
     def move_to_corner(self):
         settings = load_settings()
         position = settings.get("panel_pos")
-        screen = QApplication.desktop().screenGeometry()
+        screen = available_screen_geometry(self.geometry().center())
         if position and len(position) == 2:
             x, y = int(position[0]), int(position[1])
             # A saved position can point off-screen after a monitor change; the
             # countdown would then run invisibly. Validate that the entire window
-            # fits within the screen bounds.
+            # fits within the usable screen area (taskbar excluded).
             if (screen.left() <= x and 
-                x + self.width() <= screen.right() and
+                x + self.width() <= screen.right() + 1 and
                 screen.top() <= y and 
-                y + self.height() <= screen.bottom()):
+                y + self.height() <= screen.bottom() + 1):
                 self.move(x, y)
                 return
         self.move(
@@ -2095,6 +2438,9 @@ class CountdownPanel(QWidget):
 
 class AutoShutdownApp:
     def __init__(self):
+        # Must be set before the QApplication exists.
+        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
         self.app.setFont(QFont("Segoe UI", 10))
@@ -2116,7 +2462,22 @@ class AutoShutdownApp:
         self.settings = load_settings()
         self.create_tray_icon()
         self.setup_tray()
-        logging.info("Auto Shutdown started")
+        logging.info("Auto Shutdown %s started", APP_VERSION)
+
+        # A scheduled shutdown that only restarts the machine is the bug this
+        # release exists to fix, so repair the settings before the first use.
+        repaired, repair_failed = repair_power_settings()
+        if repair_failed:
+            # Without admin rights the machine still restarts instead of
+            # powering off, so offer the one elevation this app needs.
+            QTimer.singleShot(600, self.offer_power_fix)
+        elif repaired:
+            self.tray.showMessage(
+                "Đã sửa cấu hình tắt máy",
+                "Máy giờ sẽ tắt hẳn, không tự bật lại: " + ", ".join(repaired),
+                QSystemTrayIcon.Information,
+                5000,
+            )
 
         self.countdown_panel = CountdownPanel()
         self.countdown_panel.apply_opacity(
@@ -2151,19 +2512,10 @@ class AutoShutdownApp:
         save_settings(self.settings)
 
     def create_tray_icon(self):
-        pixmap = QPixmap(64, 64)
-        pixmap.fill(Qt.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QColor(Token.accent))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(0, 0, 64, 64)
-        painter.end()
-        # Composite the same line clock used in the header, so tray and app match.
-        painter = QPainter(pixmap)
-        painter.drawPixmap(10, 10, 44, 44, icon_pixmap("clock", 44, "#FFFFFF"))
-        painter.end()
-        self.icon = QIcon(pixmap)
+        """Use the shared mark so tray, taskbar, installer and exe icon agree."""
+        self.icon = QIcon(tray_pixmap(64))
+        # Taskbar/dialog icon for every window in the process.
+        self.app.setWindowIcon(self.icon)
 
     def setup_tray(self):
         self.tray = QSystemTrayIcon(self.icon, self.app)
@@ -2179,12 +2531,12 @@ class AutoShutdownApp:
             }}
             QMenu::item {{
                 padding: {Token.space_2}px {Token.space_4}px;
-                color: #E2E8F0;
+                color: {Token.menu_text};
                 border-radius: {Token.radius_sm}px;
             }}
             QMenu::item:selected {{
                 background: {Token.accent};
-                color: #FFFFFF;
+                color: {Token.text_on_accent};
             }}
             QMenu::separator {{
                 height: 1px;
@@ -2194,17 +2546,22 @@ class AutoShutdownApp:
         """)
 
         open_action = menu.addAction(
-            QIcon(icon_pixmap("clock", 16, "#E2E8F0")), "Đặt lịch tắt máy"
+            QIcon(icon_pixmap("clock", 16, Token.menu_text)), "Đặt lịch tắt máy"
         )
         open_action.triggered.connect(self.show_popup)
         cancel_action = menu.addAction(
-            QIcon(icon_pixmap("close", 16, "#E2E8F0")), "Hủy lịch hiện tại"
+            QIcon(icon_pixmap("close", 16, Token.menu_text)), "Hủy lịch hiện tại"
         )
         cancel_action.triggered.connect(self.cancel_countdown)
         clean_action = menu.addAction(
-            QIcon(icon_pixmap("ban", 16, "#E2E8F0")), "Đóng cổng mạng đang mở"
+            QIcon(icon_pixmap("ban", 16, Token.menu_text)), "Đóng cổng mạng đang mở"
         )
         clean_action.triggered.connect(self.quick_clean_ports)
+        fix_action = menu.addAction(
+            QIcon(icon_pixmap("shield", 16, Token.menu_text)),
+            "Sửa cấu hình tắt máy (admin)",
+        )
+        fix_action.triggered.connect(self.fix_power_settings_elevated)
         menu.addSeparator()
 
         self.launch_action = QAction("Mở cửa sổ khi khởi động", menu)
@@ -2223,6 +2580,41 @@ class AutoShutdownApp:
     def tray_clicked(self, reason):
         if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
             self.show_popup()
+
+    def offer_power_fix(self):
+        """Ask once for the elevation the power repair needs."""
+        answer = QMessageBox.question(
+            None,
+            "Cần quyền quản trị một lần",
+            "Máy đang được đặt để KHỞI ĐỘNG LẠI thay vì tắt hẳn:\n"
+            "• PowerdownAfterShutdown = 0\n"
+            "• Card mạng được phép tự bật máy từ lúc đã tắt\n\n"
+            "Sửa ngay bây giờ? Windows sẽ hỏi quyền quản trị một lần.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if answer == QMessageBox.Yes:
+            self.fix_power_settings_elevated()
+        else:
+            self.tray.showMessage(
+                "Chưa sửa cấu hình",
+                "Máy có thể khởi động lại thay vì tắt. Sửa sau tại menu chuột "
+                "phải → Sửa cấu hình tắt máy (admin).",
+                QSystemTrayIcon.Warning,
+                6000,
+            )
+
+    def fix_power_settings_elevated(self):
+        """Re-run the repair with admin rights, then report what changed."""
+        if elevate_for_power_fix():
+            return
+        self.tray.showMessage(
+            "Không nâng quyền được",
+            "Hãy chuột phải AutoShutdown.exe → Run as administrator, "
+            "rồi chọn lại mục này.",
+            QSystemTrayIcon.Warning,
+            5000,
+        )
 
     def show_popup(self):
         # Reuse the existing window so an old instance never stays on screen.
@@ -2357,4 +2749,6 @@ class AutoShutdownApp:
 if __name__ == "__main__":
     setup_logging()
     install_excepthook()
+    if "--fix-power" in sys.argv:
+        sys.exit(run_power_fix_command())
     AutoShutdownApp().run()

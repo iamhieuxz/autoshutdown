@@ -10,8 +10,10 @@ __pycache__/
 .venv/
 venv/
 
-# Local preview renders
+# Local preview renders / scratch
 preview_*.png
+icon_preview.png
+_tmp_test/
 
 # Editor / OS
 .vscode/

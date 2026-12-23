@@ -13,7 +13,7 @@ if not exist icon.ico (
 
 echo.
 echo Building executable...
-pyinstaller --onefile --windowed --icon=icon.ico --name="AutoShutdown" --clean --hidden-import=port_cleaner --hidden-import=wake_scheduler AutoShutdown.py
+pyinstaller --onefile --windowed --icon=icon.ico --name="AutoShutdown" --clean --hidden-import=port_cleaner --hidden-import=power_guard --hidden-import=wake_scheduler AutoShutdown.py
 
 echo.
 echo ============================================
